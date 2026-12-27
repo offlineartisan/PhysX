@@ -1,0 +1,8 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Shared specs for AVX2 `f32x8` optimized PhysX `Gu::SAH_Buffers::split` kernels.
+-- Re-exports everything from `Rattle.physx_base.specs` without duplication.
+
+pub from Rattle.physx_base.specs use
+    Float, binary32, canonicalize, clane_f32, lane_f32, of_int, sah_area_f32, sah_cost_f32,
+    sah_half_area_f32, sah_split_left_count, sah_split_right_count, sah_upper_idx_fixed,
+    zero32, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌

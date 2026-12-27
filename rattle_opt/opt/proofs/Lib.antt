@@ -1,0 +1,149 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.Canon use
+    add-canon-l, add-canon-r, canon, canon_cond, mul-canon-l, mul-canon-r
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use elem_lane_f32_rec, simd_f32_op, simd_mul
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same
+use Rattle.physx_opt.crate.needs
+from Rattle.physx_opt.specs use clane_f32, lane_f32
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Float use binary32, canonicalize
+from native.List use elements, length-set, set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements, canon_cond)
+
+-- ============================================================================
+-- 1. `sah_half_area_f32x8` and `sah_half_area_batch_opt`
+-- ============================================================================
+
+pub sah_half_area_f32x8-returns {𝓁} : needs.sah_half_area_f32x8-returns-goal {𝓁}
+sah_half_area_f32x8-returns known l lt =
+    let hex = simd_f32_op (sub binary32) known.args.max_x known.args.min_x known.sub-ex.result l known.sub-ex.ensures.value omega omega in
+    let hey = simd_f32_op (sub binary32) known.args.max_y known.args.min_y known.sub-ey.result l known.sub-ey.ensures.value omega omega in
+    let hez = simd_f32_op (sub binary32) known.args.max_z known.args.min_z known.sub-ez.result l known.sub-ez.ensures.value omega omega in
+    let ex = sub binary32 (lane_f32 known.args.max_x l) (lane_f32 known.args.min_x l) in
+    let ey = sub binary32 (lane_f32 known.args.max_y l) (lane_f32 known.args.min_y l) in
+    let ez = sub binary32 (lane_f32 known.args.max_z l) (lane_f32 known.args.min_z l) in
+    let lx = lane_f32 known.sub-ex.result l in
+    let ly = lane_f32 known.sub-ey.result l in
+    let lz = lane_f32 known.sub-ez.result l in
+    let hxy = simd_mul known.sub-ex.result known.sub-ey.result known.mul-xy.result l known.mul-xy.ensures.value omega omega
+        ∙ sym (mul-canon-l binary32 lx ly)
+        ∙ ap (λ a. mul binary32 a ly) hex
+        ∙ sym (mul-canon-r binary32 ex ly)
+        ∙ ap (mul binary32 ex) hey in
+    let hxz = simd_mul known.sub-ex.result known.sub-ez.result known.mul-xz.result l known.mul-xz.ensures.value omega omega
+        ∙ sym (mul-canon-l binary32 lx lz)
+        ∙ ap (λ a. mul binary32 a lz) hex
+        ∙ sym (mul-canon-r binary32 ex lz)
+        ∙ ap (mul binary32 ex) hez in
+    let hyz = simd_mul known.sub-ey.result known.sub-ez.result known.mul-yz.result l known.mul-yz.ensures.value omega omega
+        ∙ sym (mul-canon-l binary32 ly lz)
+        ∙ ap (λ a. mul binary32 a lz) hey
+        ∙ sym (mul-canon-r binary32 ey lz)
+        ∙ ap (mul binary32 ey) hez in
+    let ht = simd_f32_op (add binary32) known.mul-xy.result known.mul-xz.result known.add-t.result l known.add-t.ensures.value omega omega
+        ∙ sym (add-canon-l binary32 (lane_f32 known.mul-xy.result l) (lane_f32 known.mul-xz.result l))
+        ∙ ap (λ a. add binary32 a (lane_f32 known.mul-xz.result l)) hxy
+        ∙ sym (add-canon-r binary32 (mul binary32 ex ey) (lane_f32 known.mul-xz.result l))
+        ∙ ap (add binary32 (mul binary32 ex ey)) hxz in
+    simd_f32_op (add binary32) known.add-t.result known.mul-yz.result known.add.result l known.add.ensures.value omega omega
+    ∙ sym (add-canon-l binary32 (lane_f32 known.add-t.result l) (lane_f32 known.mul-yz.result l))
+    ∙ ap (λ a. add binary32 a (lane_f32 known.mul-yz.result l)) ht
+    ∙ sym (add-canon-r binary32 (add binary32 (mul binary32 ex ey) (mul binary32 ex ez)) (lane_f32 known.mul-yz.result l))
+    ∙ ap (add binary32 (add binary32 (mul binary32 ex ey) (mul binary32 ex ez))) hyz
+
+pub sah_half_area_batch_opt-ha_opt_main-preserved {𝓁} : needs.sah_half_area_batch_opt-ha_opt_main-preserved-goal {𝓁}
+sah_half_area_batch_opt-ha_opt_main-preserved known =
+    let i = known.ha_opt_main.i in
+    let prev = known.ha_opt_main.invariant.2 in
+    (omega, omega, λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ ap canonicalize (known.store_f32x8.ensures.before k lt_i) ∙ prev k lt_i
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 8 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hst = ap (λ idx. clane_f32 known.borrow-store_f32x8.new idx) (sym hk)
+                  ∙ ap canonicalize (known.store_f32x8.ensures.inside l hl) in
+              let h0 = known.load_f32x8.ensures.value l hl ∙ ap (lane_f32 known.args.min_x.now) hk in
+              let h1 = known.load_f32x8-2.ensures.value l hl ∙ ap (lane_f32 known.args.min_y.now) hk in
+              let h2 = known.load_f32x8-3.ensures.value l hl ∙ ap (lane_f32 known.args.min_z.now) hk in
+              let h3 = known.load_f32x8-4.ensures.value l hl ∙ ap (lane_f32 known.args.max_x.now) hk in
+              let h4 = known.load_f32x8-5.ensures.value l hl ∙ ap (lane_f32 known.args.max_y.now) hk in
+              let h5 = known.load_f32x8-6.ensures.value l hl ∙ ap (lane_f32 known.args.max_z.now) hk in
+              hst ∙ grind_qf only (known.sah_half_area_f32x8-res.ensures.value l hl, h0, h1, h2, h3, h4, h5)
+        ])
+
+pub sah_half_area_batch_opt-ha_opt_tail-preserved {𝓁} : needs.sah_half_area_batch_opt-ha_opt_tail-preserved-goal {𝓁}
+sah_half_area_batch_opt-ha_opt_tail-preserved known =
+    let i = known.ha_opt_tail.i in
+    let out = known.ha_opt_tail.out in
+    let res = known.sah_half_area_scalar-out.result in
+    let prev = known.ha_opt_tail.invariant.2 in
+    let hlen = length-set out i res ∙ known.ha_opt_tail.invariant.1 in
+    (omega, hlen, λ k hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦
+              let hsame : lane_f32 (set out i res) k ≡ lane_f32 out k =
+                  grind only (elements, lt_i) in
+              ap canonicalize hsame ∙ prev k lt_i
+          | inr eq_i ↦
+              let hst : clane_f32 (set out i res) k ≡ canonicalize res =
+                  ap (λ idx. clane_f32 (set out i res) idx) eq_i
+                  ∙ ap canonicalize (sym (elem_lane_f32_rec (set out i res) i res (at_set_same out i res omega))) in
+              let h0 = sym (elem_lane_f32_rec known.args.min_x.now i known.element-min_x.value known.element-min_x.is) in
+              let h1 = sym (elem_lane_f32_rec known.args.min_y.now i known.element-min_y.value known.element-min_y.is) in
+              let h2 = sym (elem_lane_f32_rec known.args.min_z.now i known.element-min_z.value known.element-min_z.is) in
+              let h3 = sym (elem_lane_f32_rec known.args.max_x.now i known.element-max_x.value known.element-max_x.is) in
+              let h4 = sym (elem_lane_f32_rec known.args.max_y.now i known.element-max_y.value known.element-max_y.is) in
+              let h5 = sym (elem_lane_f32_rec known.args.max_z.now i known.element-max_z.value known.element-max_z.is) in
+              hst
+              ∙ known.sah_half_area_scalar-out.ensures.value
+              ∙ grind_qf only (eq_i, h0, h1, h2, h3, h4, h5)
+        ])
+
+-- ============================================================================
+-- 2. `sah_cost_f32x8` and `sah_cost_eval_batch_opt`
+-- ============================================================================
+
+pub sah_cost_f32x8-returns {𝓁} : needs.sah_cost_f32x8-returns-goal {𝓁}
+sah_cost_f32x8-returns known l lt =
+    let hl = simd_mul known.args.p_below known.args.n_left known.mul-left.result l known.mul-left.ensures.value omega omega in
+    let hr = simd_mul known.args.p_above known.args.n_right known.mul-right.result l known.mul-right.ensures.value omega omega in
+    let l_spec = mul binary32 (lane_f32 known.args.p_below l) (lane_f32 known.args.n_left l) in
+    let r_spec = mul binary32 (lane_f32 known.args.p_above l) (lane_f32 known.args.n_right l) in
+    simd_f32_op (add binary32) known.mul-left.result known.mul-right.result known.add.result l known.add.ensures.value omega omega
+    ∙ sym (add-canon-l binary32 (lane_f32 known.mul-left.result l) (lane_f32 known.mul-right.result l))
+    ∙ ap (λ a. add binary32 a (lane_f32 known.mul-right.result l)) hl
+    ∙ sym (add-canon-r binary32 l_spec (lane_f32 known.mul-right.result l))
+    ∙ ap (add binary32 l_spec) hr
+
+pub sah_cost_eval_batch_opt-sc_opt_main-preserved {𝓁} : needs.sah_cost_eval_batch_opt-sc_opt_main-preserved-goal {𝓁}
+sah_cost_eval_batch_opt-sc_opt_main-preserved known =
+    let i = known.sc_opt_main.i in
+    let prev = known.sc_opt_main.invariant.2 in
+    (omega, omega, λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ ap canonicalize (known.store_f32x8.ensures.before k lt_i) ∙ prev k lt_i
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 8 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hst = ap (λ idx. clane_f32 known.borrow-store_f32x8.new idx) (sym hk)
+                  ∙ ap canonicalize (known.store_f32x8.ensures.inside l hl) in
+              let h0 = known.load_f32x8.ensures.value l hl ∙ ap (lane_f32 known.args.p_below.now) hk in
+              let h1 = known.load_f32x8-2.ensures.value l hl ∙ ap (lane_f32 known.args.p_above.now) hk in
+              let h2 = known.load_f32x8-3.ensures.value l hl ∙ ap (lane_f32 known.args.n_left.now) hk in
+              let h3 = known.load_f32x8-4.ensures.value l hl ∙ ap (lane_f32 known.args.n_right.now) hk in
+              hst ∙ grind_qf only (known.sah_cost_f32x8-res.ensures.value l hl, h0, h1, h2, h3)
+        ])

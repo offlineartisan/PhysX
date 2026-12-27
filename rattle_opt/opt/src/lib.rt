@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved AVX2 `f32x8` SIMD kernels (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`)
+//! matching `physx_base` bit-for-bit (0 ULP, Regime B):
+//! - `sah_half_area_batch_opt`: 8-wide `f32x8` half surface area (constant 2x factor omitted)
+//! - `sah_cost_eval_batch_opt`: 8-wide `f32x8` SAH split-cost evaluator
+
+use core::simd::prelude::*;
+use dsp_core::{load_f32x8, store_f32x8};
+use physx_base::{sah_cost_scalar, sah_half_area_scalar};
+
+// ============================================================================
+// 1. 8-wide AVX2 half surface area
+// ============================================================================
+
+#[inline(always)]
+fn sah_half_area_f32x8(
+    min_x: f32x8, min_y: f32x8, min_z: f32x8,
+    max_x: f32x8, max_y: f32x8, max_z: f32x8,
+) -> f32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            specs.clane_f32 result l ≡ specs.sah_half_area_f32
+                (specs.lane_f32 min_x l) (specs.lane_f32 min_y l) (specs.lane_f32 min_z l)
+                (specs.lane_f32 max_x l) (specs.lane_f32 max_y l) (specs.lane_f32 max_z l)
+    }
+{
+    let ex = max_x - min_x;
+    let ey = max_y - min_y;
+    let ez = max_z - min_z;
+    let xy = ex * ey;
+    let xz = ex * ez;
+    let yz = ey * ez;
+    let t = xy + xz;
+    t + yz
+}
+
+#[inline(never)]
+pub fn sah_half_area_batch_opt(
+    min_x: &[f32], min_y: &[f32], min_z: &[f32],
+    max_x: &[f32], max_y: &[f32], max_z: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (length min_y.now ≡ length min_x.now)
+        × (length min_z.now ≡ length min_x.now)
+        × (length max_x.now ≡ length min_x.now)
+        × (length max_y.now ≡ length min_x.now)
+        × (length max_z.now ≡ length min_x.now)
+        × (length out.old ≡ length min_x.now)
+    }
+    ensures len { length out.new ≡ length min_x.now }
+    ensures elems {
+        (k : ℕ) → k < length min_x.now →
+            specs.clane_f32 out.new k ≡ specs.sah_half_area_f32
+                (specs.lane_f32 min_x.now k) (specs.lane_f32 min_y.now k) (specs.lane_f32 min_z.now k)
+                (specs.lane_f32 max_x.now k) (specs.lane_f32 max_y.now k) (specs.lane_f32 max_z.now k)
+    }
+{
+    let n = min_x.len();
+    let mut i: usize = 0;
+    'ha_opt_main: while i + 8 <= n {
+        let res = sah_half_area_f32x8(
+            load_f32x8(min_x, i), load_f32x8(min_y, i), load_f32x8(min_z, i),
+            load_f32x8(max_x, i), load_f32x8(max_y, i), load_f32x8(max_z, i),
+        );
+        store_f32x8(out, i, res);
+        i += 8;
+    }
+    'ha_opt_tail: while i < n {
+        out[i] = sah_half_area_scalar(
+            min_x[i], min_y[i], min_z[i],
+            max_x[i], max_y[i], max_z[i],
+        );
+        i += 1;
+    }
+}
+
+// ============================================================================
+// 2. 8-wide AVX2 SAH split-cost evaluator
+// ============================================================================
+
+#[inline(always)]
+fn sah_cost_f32x8(p_below: f32x8, p_above: f32x8, n_left: f32x8, n_right: f32x8) -> f32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            specs.clane_f32 result l ≡ specs.sah_cost_f32
+                (specs.lane_f32 p_below l) (specs.lane_f32 p_above l)
+                (specs.lane_f32 n_left l) (specs.lane_f32 n_right l)
+    }
+{
+    let left = p_below * n_left;
+    let right = p_above * n_right;
+    left + right
+}
+
+#[inline(never)]
+pub fn sah_cost_eval_batch_opt(
+    p_below: &[f32], p_above: &[f32],
+    n_left: &[f32], n_right: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (length p_above.now ≡ length p_below.now)
+        × (length n_left.now ≡ length p_below.now)
+        × (length n_right.now ≡ length p_below.now)
+        × (length out.old ≡ length p_below.now)
+    }
+    ensures len { length out.new ≡ length p_below.now }
+    ensures elems {
+        (k : ℕ) → k < length p_below.now →
+            specs.clane_f32 out.new k ≡ specs.sah_cost_f32
+                (specs.lane_f32 p_below.now k) (specs.lane_f32 p_above.now k)
+                (specs.lane_f32 n_left.now k) (specs.lane_f32 n_right.now k)
+    }
+{
+    let n = p_below.len();
+    let mut i: usize = 0;
+    'sc_opt_main: while i + 8 <= n {
+        let res = sah_cost_f32x8(
+            load_f32x8(p_below, i), load_f32x8(p_above, i),
+            load_f32x8(n_left, i), load_f32x8(n_right, i),
+        );
+        store_f32x8(out, i, res);
+        i += 8;
+    }
+    'sc_opt_tail: while i < n {
+        out[i] = sah_cost_scalar(p_below[i], p_above[i], n_left[i], n_right[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn test_physx_opt_matches_base() {
+    let min_x = [0.0_f32, 1.0, -2.0, 0.5, 0.0, -1.0, 2.0, 3.0, -0.5];
+    let min_y = [0.0_f32, 2.0, -1.0, 0.5, 1.0, -2.0, 0.0, 1.0, -1.5];
+    let min_z = [0.0_f32, 3.0, -3.0, 0.5, 2.0, -3.0, 1.0, 2.0, -2.5];
+    let max_x = [2.0_f32, 4.0, 2.0, 1.5, 3.0, 1.0, 5.0, 7.0, 1.5];
+    let max_y = [3.0_f32, 6.0, 3.0, 2.5, 5.0, 2.0, 4.0, 4.0, 0.5];
+    let max_z = [4.0_f32, 8.0, 1.0, 3.5, 6.0, 1.0, 3.0, 5.0, 1.5];
+
+    let mut ha_b = [0.0_f32; 9];
+    let mut ha_o = [0.0_f32; 9];
+    physx_base::sah_half_area_batch_base(&min_x, &min_y, &min_z, &max_x, &max_y, &max_z, &mut ha_b);
+    sah_half_area_batch_opt(&min_x, &min_y, &min_z, &max_x, &max_y, &max_z, &mut ha_o);
+    assert_eq!(ha_o[0], 26.0_f32);
+    assert_eq!(ha_b[0], ha_o[0]);
+    assert_eq!(ha_b[8], ha_o[8]);
+
+    let nl = [1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+    let nr = [9.0_f32, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0];
+    let mut sc_b = [0.0_f32; 9];
+    let mut sc_o = [0.0_f32; 9];
+    physx_base::sah_cost_eval_batch_base(&ha_b, &ha_o, &nl, &nr, &mut sc_b);
+    sah_cost_eval_batch_opt(&ha_b, &ha_o, &nl, &nr, &mut sc_o);
+    assert_eq!(sc_b[0], sc_o[0]);
+    assert_eq!(sc_b[8], sc_o[8]);
+}

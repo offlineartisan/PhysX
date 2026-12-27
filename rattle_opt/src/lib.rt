@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for formally proved `physx_base` (scalar reference) and
+//! `physx_opt` (AVX2 `f32x8` SIMD) SAH kernels modeling NVIDIA PhysX `Gu::SAH_Buffers::split`.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn physx_rattle_sah_half_area_base(
+    min_x: &[f32],
+    min_y: &[f32],
+    min_z: &[f32],
+    max_x: &[f32],
+    max_y: &[f32],
+    max_z: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (length min_y.now ≡ length min_x.now)
+        × (length min_z.now ≡ length min_x.now)
+        × (length max_x.now ≡ length min_x.now)
+        × (length max_y.now ≡ length min_x.now)
+        × (length max_z.now ≡ length min_x.now)
+        × (length out.old ≡ length min_x.now)
+    }
+    ensures { length out.new ≡ length min_x.now }
+{
+    physx_base::sah_half_area_batch_base(min_x, min_y, min_z, max_x, max_y, max_z, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn physx_rattle_sah_cost_eval_base(
+    p_below: &[f32],
+    p_above: &[f32],
+    n_left: &[f32],
+    n_right: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (length p_above.now ≡ length p_below.now)
+        × (length n_left.now ≡ length p_below.now)
+        × (length n_right.now ≡ length p_below.now)
+        × (length out.old ≡ length p_below.now)
+    }
+    ensures { length out.new ≡ length p_below.now }
+{
+    physx_base::sah_cost_eval_batch_base(p_below, p_above, n_left, n_right, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn physx_rattle_sah_split_costs_fixed_base(
+    cum_lower: &[f32],
+    cum_upper: &[f32],
+    nb: usize,
+    out: &mut [f32],
+)
+    requires {
+        (2 ≤ nb)
+        × (nb ≤ 16777216)
+        × (nb ≤ length cum_lower.now)
+        × (nb ≤ length cum_upper.now)
+        × (length out.old ≡ nb - 1)
+    }
+    ensures { length out.new ≡ nb - 1 }
+{
+    physx_base::sah_split_costs_fixed_base(cum_lower, cum_upper, nb, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn physx_rattle_sah_half_area_opt(
+    min_x: &[f32],
+    min_y: &[f32],
+    min_z: &[f32],
+    max_x: &[f32],
+    max_y: &[f32],
+    max_z: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (length min_y.now ≡ length min_x.now)
+        × (length min_z.now ≡ length min_x.now)
+        × (length max_x.now ≡ length min_x.now)
+        × (length max_y.now ≡ length min_x.now)
+        × (length max_z.now ≡ length min_x.now)
+        × (length out.old ≡ length min_x.now)
+    }
+    ensures { length out.new ≡ length min_x.now }
+{
+    physx_opt::sah_half_area_batch_opt(min_x, min_y, min_z, max_x, max_y, max_z, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn physx_rattle_sah_cost_eval_opt(
+    p_below: &[f32],
+    p_above: &[f32],
+    n_left: &[f32],
+    n_right: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (length p_above.now ≡ length p_below.now)
+        × (length n_left.now ≡ length p_below.now)
+        × (length n_right.now ≡ length p_below.now)
+        × (length out.old ≡ length p_below.now)
+    }
+    ensures { length out.new ≡ length p_below.now }
+{
+    physx_opt::sah_cost_eval_batch_opt(p_below, p_above, n_left, n_right, out);
+}

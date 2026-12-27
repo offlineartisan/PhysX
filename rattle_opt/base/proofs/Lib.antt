@@ -1,0 +1,89 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, canon_cond
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use elem_lane_f32_rec
+from Rattle.physx_base.crate.needs use sah_half_area_batch_base-ha_base-preserved-goal
+from Rattle.physx_base.specs use
+    bbox_half_area_q, clane_f32, lane_f32, sah_area_q, sah_half_area_f32,
+    sah_split_left_count, sah_split_right_count, sah_upper_idx_fixed
+from RattleFloats.Solve.Rat use alike, atom as qatom, ring
+from RattleIeee.Float use canonicalize
+from native.List use elements, length-set, set
+from reals.Rational.Rat use ℚ, ◌+◌ as ◌+ℚ◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- All scalar reference and batch loop goals in `physx_base` close automatically
+-- under `default_tactic` (0 axioms).
+pub ruleset default_tactic = (with_elements, auto, canon, elements, canon_cond)
+
+pub sah_half_area_batch_base-ha_base-preserved {𝓁} : sah_half_area_batch_base-ha_base-preserved-goal {𝓁}
+sah_half_area_batch_base-ha_base-preserved known =
+    let i = known.ha_base.i in
+    let out = known.ha_base.out in
+    let res = known.sah_half_area_scalar-out.result in
+    let prev = known.ha_base.invariant.2 in
+    let hlen = length-set out i res ∙ known.ha_base.invariant.1 in
+    (omega, hlen, λ k hlt.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl lt_i ↦
+              let hsame : lane_f32 (set out i res) k ≡ lane_f32 out k =
+                  grind only (elements, lt_i) in
+              ap canonicalize hsame ∙ prev k lt_i
+          | inr eq_i ↦
+              let hst : clane_f32 (set out i res) k ≡ canonicalize res =
+                  ap (λ idx. clane_f32 (set out i res) idx) eq_i
+                  ∙ ap canonicalize (sym (elem_lane_f32_rec (set out i res) i res (at_set_same out i res omega))) in
+              let h0 = sym (elem_lane_f32_rec known.args.min_x.now i known.element-min_x.value known.element-min_x.is) in
+              let h1 = sym (elem_lane_f32_rec known.args.min_y.now i known.element-min_y.value known.element-min_y.is) in
+              let h2 = sym (elem_lane_f32_rec known.args.min_z.now i known.element-min_z.value known.element-min_z.is) in
+              let h3 = sym (elem_lane_f32_rec known.args.max_x.now i known.element-max_x.value known.element-max_x.is) in
+              let h4 = sym (elem_lane_f32_rec known.args.max_y.now i known.element-max_y.value known.element-max_y.is) in
+              let h5 = sym (elem_lane_f32_rec known.args.max_z.now i known.element-max_z.value known.element-max_z.is) in
+              hst
+              ∙ known.sah_half_area_scalar-out.ensures.value
+              ∙ grind_qf only (eq_i, h0, h1, h2, h3, h4, h5)
+        ])
+
+-- ============================================================================
+-- Exact partition & bounds theorems for Gu::SAH_Buffers::split
+-- ============================================================================
+
+-- The fixed split at index i (0 <= i < nb - 1) partitions [0, nb) exactly:
+--   leftCount + rightCount = (i + 1) + (nb - (i + 1)) = nb.
+pub fixed_partition_sum :
+    (nb i : ℕ) → i + 1 < nb → sah_split_left_count i + sah_split_right_count nb i ≡ nb
+fixed_partition_sum nb i h = omega
+
+-- Both halves of the fixed split are strictly non-empty (leftCount >= 1, rightCount >= 1).
+pub fixed_partition_nonempty :
+    (nb i : ℕ) → i + 1 < nb → (0 < sah_split_left_count i) × (0 < sah_split_right_count nb i)
+fixed_partition_nonempty nb i h = (omega, omega)
+
+-- Both array accesses `cumulativeLower[i]` and `cumulativeUpper[i + 1]` are strictly in bounds.
+pub fixed_indices_in_bounds :
+    (nb i : ℕ) → i + 1 < nb → (i < nb) × (sah_upper_idx_fixed i < nb)
+fixed_indices_in_bounds nb i h = (omega, omega)
+
+-- Upstream bug theorem: `cumulativeLower[i]` covers (i + 1) prims [0..=i] and
+-- `cumulativeUpper[i]` covers (nb - i) prims [i..nb], whose counts sum to nb + 1 (double-counting i).
+pub buggy_partition_double_counts :
+    (nb i : ℕ) → i < nb → (i + 1) + (nb - i) ≡ nb + 1
+buggy_partition_double_counts nb i h = omega
+
+-- Upstream bug theorem: at i = 0, the buggy left weight `0` disagrees with the true left count `1`.
+pub buggy_left_weight_zero_at_0 : 0 ≢ sah_split_left_count 0
+buggy_left_weight_zero_at_0 h = omega
+
+-- Exact ℚ identity linking PhysX's `getSurfaceArea` to `dsp_core`'s `bbox_half_area_q`:
+--   sah_area_q = 2 * bbox_half_area_q.
+pub sah_area_q_eq_twice_half_area :
+    (x0 y0 z0 x1 y1 z1 : ℚ)
+    → sah_area_q x0 y0 z0 x1 y1 z1 ≡ bbox_half_area_q x0 y0 z0 x1 y1 z1 +ℚ bbox_half_area_q x0 y0 z0 x1 y1 z1
+sah_area_q_eq_twice_half_area x0 y0 z0 x1 y1 z1 = ring (reify qatom) unfold alike in tt

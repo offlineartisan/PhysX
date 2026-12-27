@@ -1,0 +1,60 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Shared IEEE-754 binary32 & exact ℕ/ℚ specifications for NVIDIA PhysX `Gu::SAH_Buffers::split`
+-- (`physx/source/geomutils/src/GuSAH.cpp`).
+-- Re-exports shared primitives from `@rattle_dsp_proofs//dsp_core` without duplication.
+
+pub from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+pub from Rattle.dsp_core.specs.Geom use
+    aabb_half_area_f64, aabb_half_area_q, aabb_max_spec, bbox_half_area_q, sah_plane_cost_f64
+pub from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32, zero32
+pub from RattleIeee.Arithmetic use add, mul, sub
+pub from RattleIeee.Convert use of_int
+pub from RattleIeee.Float use Float, binary32, canonicalize
+from RattleIntegers.Integer use pos
+from reals.Rational.Rat use ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌
+
+-- Exact IEEE-754 binary32 surface area matching `GuSAH.cpp::getSurfaceArea`:
+--   2.0f * (e.x * e.y + e.x * e.z + e.y * e.z)
+abbrev pub sah_area_f32 : Float → Float → Float → Float → Float → Float → Float
+sah_area_f32 min_x min_y min_z max_x max_y max_z =
+    let ex = sub binary32 max_x min_x in
+    let ey = sub binary32 max_y min_y in
+    let ez = sub binary32 max_z min_z in
+    mul binary32 (of_int binary32 (pos 2))
+        (add binary32 (add binary32 (mul binary32 ex ey) (mul binary32 ex ez)) (mul binary32 ey ez))
+
+-- Exact IEEE-754 binary32 SAH half surface area (factor of 2 omitted):
+--   (e.x * e.y + e.x * e.z) + e.y * e.z
+abbrev pub sah_half_area_f32 : Float → Float → Float → Float → Float → Float → Float
+sah_half_area_f32 min_x min_y min_z max_x max_y max_z =
+    let ex = sub binary32 max_x min_x in
+    let ey = sub binary32 max_y min_y in
+    let ez = sub binary32 max_z min_z in
+    add binary32 (add binary32 (mul binary32 ex ey) (mul binary32 ex ez)) (mul binary32 ey ez)
+
+-- Exact IEEE-754 binary32 SAH split-cost evaluation matching `GuSAH.cpp:129`:
+--   pBelow * nLeft + pAbove * nRight
+abbrev pub sah_cost_f32 : Float → Float → Float → Float → Float
+sah_cost_f32 p_below p_above n_left n_right =
+    add binary32 (mul binary32 p_below n_left) (mul binary32 p_above n_right)
+
+-- Partition index/count specifications for split position `i` over `nb` primitives (`0 <= i < nb - 1`).
+-- `cumulativeLower[i]` encloses `sorted[0..=i]` (`i + 1` primitives).
+-- `cumulativeUpper[j]` encloses `sorted[j..nb]` (`nb - j` primitives).
+-- Fixed split uses `j = i + 1`, so left and right partition `[0, nb)` disjointly.
+abbrev pub sah_split_left_count : ℕ → ℕ
+sah_split_left_count i = i + 1
+
+abbrev pub sah_split_right_count : ℕ → ℕ → ℕ
+sah_split_right_count nb i = nb - (i + 1)
+
+abbrev pub sah_upper_idx_fixed : ℕ → ℕ
+sah_upper_idx_fixed i = i + 1
+
+-- Exact ℚ full surface area matching `GuSAH.cpp::getSurfaceArea`.
+abbrev pub sah_area_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+sah_area_q min_x min_y min_z max_x max_y max_z =
+    let ex = max_x -ℚ min_x in
+    let ey = max_y -ℚ min_y in
+    let ez = max_z -ℚ min_z in
+    ((ex *ℚ ey +ℚ ex *ℚ ez) +ℚ ey *ℚ ez) +ℚ ((ex *ℚ ey +ℚ ex *ℚ ez) +ℚ ey *ℚ ez)

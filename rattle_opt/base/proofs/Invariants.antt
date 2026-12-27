@@ -1,0 +1,55 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.physx_base.crate.given use
+    sah_cost_eval_batch_base-given,
+    sah_half_area_batch_base-given,
+    sah_split_costs_fixed_base-given
+from Rattle.physx_base.specs use
+    clane_f32, lane_f32, sah_cost_f32, sah_half_area_f32, sah_upper_idx_fixed
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use binary32
+from RattleIntegers.Integer use pos
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub sah_half_area_batch_base {𝓁} : sah_half_area_batch_base-given {𝓁, _}
+sah_half_area_batch_base = record {
+  ha_base = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f32 now.out.old k ≡ sah_half_area_f32
+              (lane_f32 now.min_x.now k) (lane_f32 now.min_y.now k) (lane_f32 now.min_z.now k)
+              (lane_f32 now.max_x.now k) (lane_f32 now.max_y.now k) (lane_f32 now.max_z.now k));
+  ha_base-measure = λ now. now.n - now.i;
+}
+
+abbrev pub sah_cost_eval_batch_base {𝓁} : sah_cost_eval_batch_base-given {𝓁, _}
+sah_cost_eval_batch_base = record {
+  sc_base = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f32 now.out.old k ≡ sah_cost_f32
+              (lane_f32 now.p_below.now k) (lane_f32 now.p_above.now k)
+              (lane_f32 now.n_left.now k) (lane_f32 now.n_right.now k));
+  sc_base-measure = λ now. now.n - now.i;
+}
+
+abbrev pub sah_split_costs_fixed_base {𝓁} : sah_split_costs_fixed_base-given {𝓁, _}
+sah_split_costs_fixed_base = record {
+  sf_base = λ now.
+      (now.i ≤ now.n_splits)
+      × (now.n_splits ≡ now.nb - 1)
+      × (length now.out.old ≡ now.n_splits)
+      × ((k : ℕ) → k < now.i →
+          clane_f32 now.out.old k ≡ sah_cost_f32
+              (lane_f32 now.cum_lower.now k)
+              (lane_f32 now.cum_upper.now (sah_upper_idx_fixed k))
+              (of_int binary32 (pos (k + 1)))
+              (of_int binary32 (pos (now.nb - (k + 1)))));
+  sf_base-measure = λ now. now.n_splits - now.i;
+}

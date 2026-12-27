@@ -1,0 +1,51 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.physx_opt.crate.given use
+    sah_cost_eval_batch_opt-given,
+    sah_half_area_batch_opt-given
+from Rattle.physx_opt.specs use clane_f32, lane_f32, sah_cost_f32, sah_half_area_f32
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub sah_half_area_batch_opt {𝓁} : sah_half_area_batch_opt-given {𝓁, _}
+sah_half_area_batch_opt = record {
+  ha_opt_main = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f32 now.out.old k ≡ sah_half_area_f32
+              (lane_f32 now.min_x.now k) (lane_f32 now.min_y.now k) (lane_f32 now.min_z.now k)
+              (lane_f32 now.max_x.now k) (lane_f32 now.max_y.now k) (lane_f32 now.max_z.now k));
+  ha_opt_main-measure = λ now. now.n - now.i;
+  ha_opt_tail = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f32 now.out.old k ≡ sah_half_area_f32
+              (lane_f32 now.min_x.now k) (lane_f32 now.min_y.now k) (lane_f32 now.min_z.now k)
+              (lane_f32 now.max_x.now k) (lane_f32 now.max_y.now k) (lane_f32 now.max_z.now k));
+  ha_opt_tail-measure = λ now. now.n - now.i;
+}
+
+abbrev pub sah_cost_eval_batch_opt {𝓁} : sah_cost_eval_batch_opt-given {𝓁, _}
+sah_cost_eval_batch_opt = record {
+  sc_opt_main = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f32 now.out.old k ≡ sah_cost_f32
+              (lane_f32 now.p_below.now k) (lane_f32 now.p_above.now k)
+              (lane_f32 now.n_left.now k) (lane_f32 now.n_right.now k));
+  sc_opt_main-measure = λ now. now.n - now.i;
+  sc_opt_tail = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f32 now.out.old k ≡ sah_cost_f32
+              (lane_f32 now.p_below.now k) (lane_f32 now.p_above.now k)
+              (lane_f32 now.n_left.now k) (lane_f32 now.n_right.now k));
+  sc_opt_tail-measure = λ now. now.n - now.i;
+}

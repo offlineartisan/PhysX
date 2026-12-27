@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved scalar reference kernels (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`)
+//! modeling NVIDIA PhysX `Gu::SAH_Buffers::split` (`physx/source/geomutils/src/GuSAH.cpp`):
+//! - `sah_area_scalar`: exact IEEE-754 binary32 `getSurfaceArea`
+//! - `sah_half_area_scalar`: half surface area (constant 2x factor omitted)
+//! - `sah_cost_scalar`: exact IEEE-754 binary32 `pBelow * nLeft + pAbove * nRight`
+//! - `sah_cost_eval_batch_base`: scalar batch split-cost evaluation
+//! - `sah_split_costs_fixed_base`: fixed `GuSAH.cpp:123-129` split-cost loop using
+//!   `cumulativeLower[i] * float(i + 1) + cumulativeUpper[i + 1] * float(nb - i - 1)`
+
+use dsp_core::{add32, mul32, sub32};
+
+ghost { from RattleIntegers.Integer use pos };
+
+// ============================================================================
+// 1. Surface area (exact IEEE-754 binary32, Regime B)
+// ============================================================================
+
+#[inline(always)]
+pub fn sah_area_scalar(
+    min_x: f32, min_y: f32, min_z: f32,
+    max_x: f32, max_y: f32, max_z: f32,
+) -> f32
+    ensures { specs.canonicalize result ≡ specs.sah_area_f32 min_x min_y min_z max_x max_y max_z }
+{
+    let ex = sub32(max_x, min_x);
+    let ey = sub32(max_y, min_y);
+    let ez = sub32(max_z, min_z);
+    let xy = mul32(ex, ey);
+    let xz = mul32(ex, ez);
+    let yz = mul32(ey, ez);
+    mul32(2.0_f32, add32(add32(xy, xz), yz))
+}
+
+#[inline(always)]
+pub fn sah_half_area_scalar(
+    min_x: f32, min_y: f32, min_z: f32,
+    max_x: f32, max_y: f32, max_z: f32,
+) -> f32
+    ensures { specs.canonicalize result ≡ specs.sah_half_area_f32 min_x min_y min_z max_x max_y max_z }
+{
+    let ex = sub32(max_x, min_x);
+    let ey = sub32(max_y, min_y);
+    let ez = sub32(max_z, min_z);
+    let xy = mul32(ex, ey);
+    let xz = mul32(ex, ez);
+    let yz = mul32(ey, ez);
+    add32(add32(xy, xz), yz)
+}
+
+#[inline(never)]
+pub fn sah_half_area_batch_base(
+    min_x: &[f32], min_y: &[f32], min_z: &[f32],
+    max_x: &[f32], max_y: &[f32], max_z: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (length min_y.now ≡ length min_x.now)
+        × (length min_z.now ≡ length min_x.now)
+        × (length max_x.now ≡ length min_x.now)
+        × (length max_y.now ≡ length min_x.now)
+        × (length max_z.now ≡ length min_x.now)
+        × (length out.old ≡ length min_x.now)
+    }
+    ensures len { length out.new ≡ length min_x.now }
+    ensures elems {
+        (k : ℕ) → k < length min_x.now →
+            specs.clane_f32 out.new k ≡ specs.sah_half_area_f32
+                (specs.lane_f32 min_x.now k) (specs.lane_f32 min_y.now k) (specs.lane_f32 min_z.now k)
+                (specs.lane_f32 max_x.now k) (specs.lane_f32 max_y.now k) (specs.lane_f32 max_z.now k)
+    }
+{
+    let n = min_x.len();
+    let mut i: usize = 0;
+    'ha_base: while i < n {
+        out[i] = sah_half_area_scalar(
+            min_x[i], min_y[i], min_z[i],
+            max_x[i], max_y[i], max_z[i],
+        );
+        i += 1;
+    }
+}
+
+// ============================================================================
+// 2. SAH split-cost evaluation (exact IEEE-754 binary32, Regime B)
+// ============================================================================
+
+#[inline(always)]
+pub fn sah_cost_scalar(p_below: f32, p_above: f32, n_left: f32, n_right: f32) -> f32
+    ensures { specs.canonicalize result ≡ specs.sah_cost_f32 p_below p_above n_left n_right }
+{
+    let left = mul32(p_below, n_left);
+    let right = mul32(p_above, n_right);
+    add32(left, right)
+}
+
+#[inline(never)]
+pub fn sah_cost_eval_batch_base(
+    p_below: &[f32], p_above: &[f32],
+    n_left: &[f32], n_right: &[f32],
+    out: &mut [f32],
+)
+    requires {
+        (length p_above.now ≡ length p_below.now)
+        × (length n_left.now ≡ length p_below.now)
+        × (length n_right.now ≡ length p_below.now)
+        × (length out.old ≡ length p_below.now)
+    }
+    ensures len { length out.new ≡ length p_below.now }
+    ensures elems {
+        (k : ℕ) → k < length p_below.now →
+            specs.clane_f32 out.new k ≡ specs.sah_cost_f32
+                (specs.lane_f32 p_below.now k) (specs.lane_f32 p_above.now k)
+                (specs.lane_f32 n_left.now k) (specs.lane_f32 n_right.now k)
+    }
+{
+    let n = p_below.len();
+    let mut i: usize = 0;
+    'sc_base: while i < n {
+        out[i] = sah_cost_scalar(p_below[i], p_above[i], n_left[i], n_right[i]);
+        i += 1;
+    }
+}
+
+// ============================================================================
+// 3. Fixed Gu::SAH_Buffers::split cost loop (cumulativeLower[i] * (i + 1)
+//    + cumulativeUpper[i + 1] * (nb - i - 1))
+// ============================================================================
+
+#[inline(never)]
+pub fn sah_split_costs_fixed_base(
+    cum_lower: &[f32],
+    cum_upper: &[f32],
+    nb: usize,
+    out: &mut [f32],
+)
+    requires {
+        (2 ≤ nb)
+        × (nb ≤ 16777216)
+        × (nb ≤ length cum_lower.now)
+        × (nb ≤ length cum_upper.now)
+        × (length out.old ≡ nb - 1)
+    }
+    ensures len { length out.new ≡ nb - 1 }
+    ensures elems {
+        (k : ℕ) → k < nb - 1 →
+            specs.clane_f32 out.new k ≡ specs.sah_cost_f32
+                (specs.lane_f32 cum_lower.now k)
+                (specs.lane_f32 cum_upper.now (specs.sah_upper_idx_fixed k))
+                (specs.of_int specs.binary32 (pos (k + 1)))
+                (specs.of_int specs.binary32 (pos (nb - (k + 1))))
+    }
+{
+    let n_splits = nb - 1;
+    let mut i: usize = 0;
+    'sf_base: while i < n_splits {
+        let left_cnt = i + 1;
+        let right_cnt = nb - left_cnt;
+        out[i] = sah_cost_scalar(
+            cum_lower[i],
+            cum_upper[left_cnt],
+            left_cnt as f32,
+            right_cnt as f32,
+        );
+        i += 1;
+    }
+}
+
+#[test]
+fn test_physx_base_smoke() {
+    // Box [0,0,0]..[2,3,4] => extents (2,3,4), half area = 6+8+12 = 26, full area = 52
+    assert_eq!(sah_area_scalar(0.0_f32, 0.0_f32, 0.0_f32, 2.0_f32, 3.0_f32, 4.0_f32), 52.0_f32);
+    assert_eq!(sah_half_area_scalar(0.0_f32, 0.0_f32, 0.0_f32, 2.0_f32, 3.0_f32, 4.0_f32), 26.0_f32);
+
+    // 4 primitives: cumulativeLower = [1, 4, 8, 12], cumulativeUpper = [12, 5, 3, 1]
+    // Fixed split costs for i = 0, 1, 2:
+    //   i=0: 1*1 + 5*3 = 16
+    //   i=1: 4*2 + 3*2 = 14
+    //   i=2: 8*3 + 1*1 = 25
+    let cl = [1.0_f32, 4.0, 8.0, 12.0];
+    let cu = [12.0_f32, 5.0, 3.0, 1.0];
+    let mut out = [0.0_f32; 3];
+    sah_split_costs_fixed_base(&cl, &cu, 4, &mut out);
+    assert_eq!(out[0], 16.0_f32);
+    assert_eq!(out[1], 14.0_f32);
+    assert_eq!(out[2], 25.0_f32);
+}
